@@ -1,0 +1,524 @@
+/* 根元素统一设置暗色配色和字体栈。 */
+:root {
+  /* 告诉浏览器当前页面优先使用暗色控件样式。 */
+  color-scheme: dark;
+  /* 按顺序尝试 Windows 和 macOS 常见中文字体，最后使用通用无衬线字体。 */
+  font-family:
+    "Segoe UI Variable Display",
+    "Microsoft YaHei UI",
+    "PingFang SC",
+    sans-serif;
+  /* 禁止浏览器模拟粗体或斜体，保持字体渲染一致。 */
+  font-synthesis: none;
+}
+
+/* 所有元素使用 border-box，宽高包含边框和内边距，便于计算圆形尺寸。 */
+* {
+  /* 让设置过的宽高包含 padding 和 border。 */
+  box-sizing: border-box;
+}
+
+/* HTML、body 和 Vue 挂载点共同撑满透明 BrowserWindow。 */
+html,
+body,
+#app {
+  /* 横向撑满窗口。 */
+  width: 100%;
+  /* 纵向撑满窗口。 */
+  height: 100%;
+  /* 移除浏览器默认外边距。 */
+  margin: 0;
+  /* 禁止页面滚动条出现在悬浮窗中。 */
+  overflow: hidden;
+  /* 让 BrowserWindow 的透明背景透出桌面内容。 */
+  background: transparent;
+}
+
+/* 悬浮窗不提供文本选择，避免拖动或点击时出现选区。 */
+body {
+  /* 禁止用户选中页面文字和图标。 */
+  user-select: none;
+}
+
+/* 表单控件默认继承页面字体，避免按钮和文件输入框字体不一致。 */
+button,
+input {
+  /* 继承父元素字体设置。 */
+  font: inherit;
+}
+
+/* Vue 挂载点使用网格布局，把圆形放到窗口正中央。 */
+#app {
+  /* 启用网格布局。 */
+  display: grid;
+  /* 在水平、垂直两个方向同时居中子元素。 */
+  place-items: center;
+}
+
+/* 外层区域同时容纳中央圆形和展开后的径向功能菜单。 */
+.window-stage {
+  /* 定义圆形和四个功能区域共用的彩色环形渐变。 */
+  --orbit-gradient: conic-gradient(
+    from 210deg at 50% 50%,
+    #ffbc69,
+    #ff6f92,
+    #ae78ff,
+    #55c8ff,
+    #72edbd,
+    #ffbc69
+  );
+  /* 为四个功能区域定义同色相的半透明光晕渐变。 */
+  --orbit-glow: conic-gradient(
+    from 210deg at 50% 50%,
+    rgba(255, 188, 105, 0.38),
+    rgba(255, 111, 146, 0.34),
+    rgba(174, 120, 255, 0.38),
+    rgba(85, 200, 255, 0.36),
+    rgba(114, 237, 189, 0.34),
+    rgba(255, 188, 105, 0.38)
+  );
+  /* 作为彩色光晕的定位基准。 */
+  position: relative;
+  /* 使用网格布局承载圆形按钮。 */
+  display: grid;
+  /* 宽度略小于 300px 的 BrowserWindow，给阴影和按钮保留空间。 */
+  width: 292px;
+  /* 高度与宽度一致，保证居中布局。 */
+  height: 292px;
+  /* 将圆形按钮放在该区域中央。 */
+  place-items: center;
+  /* 将该区域本身裁成圆形，减少透明区域内外的视觉差异。 */
+  border-radius: 50%;
+  /* 外层空白不拦截鼠标，只有圆形和功能按钮可以交互。 */
+  pointer-events: none;
+}
+
+/* 在圆形背后绘制一层圆形模糊渐变，让彩色光晕与圆形轮廓保持一致。 */
+.window-stage::before {
+  /* 将光晕放在圆形按钮后方。 */
+  position: absolute;
+  /* 固定为 160px 的圆形光晕，不随径向菜单区域一起放大。 */
+  inset: 66px;
+  /* 将渐变层本身裁成正圆，避免模糊后露出矩形四角。 */
+  border-radius: 50%;
+  /* 使用与圆形内部完全相同的彩色环形渐变。 */
+  background: var(--orbit-gradient);
+  /* 让颜色边界柔和散开，而不是形成第二个实心圆。 */
+  filter: blur(14px);
+  /* 从圆形边缘向外渐隐，使彩色背景自然融入桌面。 */
+  -webkit-mask-image: radial-gradient(circle, #000 0 58%, rgba(0, 0, 0, 0.64) 70%, transparent 100%);
+  /* 标准 mask 属性用于兼容其他 Chromium 版本。 */
+  mask-image: radial-gradient(circle, #000 0 58%, rgba(0, 0, 0, 0.64) 70%, transparent 100%);
+  /* 降低整体不透明度，避免抢过图片主体。 */
+  opacity: 0.58;
+  /* 光晕只负责视觉装饰，不拦截鼠标操作。 */
+  pointer-events: none;
+  /* 光晕必须提供 content 才会显示。 */
+  content: "";
+}
+
+/* 圆形按钮负责接收交互，并提供 3D 翻转需要的透视空间。 */
+.floating-circle {
+  /* 作为伪元素和内部提示图标的定位基准。 */
+  position: relative;
+  /* 让中央圆形覆盖四个功能区域与它们之间的分界线。 */
+  z-index: 3;
+  /* 用网格布局居中占位文字或上传提示。 */
+  display: grid;
+  /* 圆形可见直径为 136px。 */
+  width: 136px;
+  /* 高度与宽度一致，形成正圆。 */
+  height: 136px;
+  /* 让按钮内部内容水平和垂直居中。 */
+  place-items: center;
+  /* 允许双面硬币在翻转过程中自然显示，实际裁切交给每个面完成。 */
+  overflow: visible;
+  /* 移除浏览器按钮默认内边距。 */
+  padding: 0;
+  /* 移除实线边框，圆形边界改由柔和投影来区分。 */
+  border: 0;
+  /* 将按钮矩形裁剪成圆形。 */
+  border-radius: 50%;
+  /* 按钮本身保持透明，不再绘制黑色背景或实心外圈。 */
+  background: transparent;
+  /* 贴近轮廓的暗色阴影负责分离背景，下方投影负责轻微悬浮感。 */
+  box-shadow:
+    0 0 10px rgba(0, 0, 0, 0.34),
+    0 8px 22px rgba(0, 0, 0, 0.38);
+  /* 为内部硬币提供透视距离，使 rotateY 翻转具有真实纵深。 */
+  perspective: 900px;
+  /* 默认图标和文字使用半透明白色。 */
+  color: rgba(255, 255, 255, 0.72);
+  /* 未拖动时显示可抓取光标。 */
+  cursor: grab;
+  /* 为图片处理时的亮度变化设置平滑动画。 */
+  transition:
+    /* 亮度滤镜动画持续 180ms。 */
+    filter 180ms ease;
+  /* 禁止 Electron 把整个圆形识别为系统拖动区，改由自定义拖动逻辑处理点击。 */
+  -webkit-app-region: no-drag;
+  /* 中央圆形恢复鼠标交互。 */
+  pointer-events: auto;
+}
+
+/* 径向菜单铺满外层区域，但自身不拦截鼠标。 */
+.radial-menu {
+  /* 作为四个扇形按钮的共同几何容器。 */
+  position: absolute;
+  /* 定位到窗口中心。 */
+  top: 50%;
+  left: 50%;
+  /* 外菱形扩大到 268px，为四个按钮留出更多内容空间。 */
+  width: 268px;
+  height: 268px;
+  /* 把菱形容器中心对准悬浮窗中心。 */
+  transform: translate(-50%, -50%);
+  /* 放在中央圆形下方，圆形会遮住四个按钮的内侧尖端。 */
+  z-index: 2;
+  /* 菜单容器本身不接收事件，只有按钮接收。 */
+  pointer-events: none;
+}
+
+/* 四个功能按钮共同铺满外菱形，并通过 clip-path 切成四个区域。 */
+.radial-action {
+  /* 每个按钮都使用完整的菱形容器作为裁剪画布。 */
+  position: absolute;
+  /* 四个按钮共享同一块 268×268 空间。 */
+  inset: 0;
+  /* 使用弹性布局安排图标和文字。 */
+  display: flex;
+  /* 默认纵向排列图标与文字。 */
+  flex-direction: column;
+  /* 图标与文字之间保留 4px 间距。 */
+  gap: 4px;
+  /* 默认内容居中，具体按钮会在下方覆盖内边距。 */
+  align-items: center;
+  /* 默认内容居中。 */
+  justify-content: center;
+  /* 清除按钮默认内边距。 */
+  padding: 0;
+  /* 去掉默认边框。 */
+  border: 0;
+  /* 使用低透明度同源渐变叠加白色高光，形成彩色玻璃效果。 */
+  background:
+    linear-gradient(145deg, rgba(255, 255, 255, 0.16), transparent 46%, rgba(255, 255, 255, 0.06)),
+    var(--orbit-glow);
+  /* 内阴影形成从边缘向内部扩散的柔和光晕。 */
+  box-shadow:
+    inset 0 0 28px rgba(255, 255, 255, 0.14),
+    inset 0 0 2px rgba(255, 255, 255, 0.28);
+  /* 使用纯白文字，与通透的彩色区域形成更清晰的对比。 */
+  color: #fff;
+  /* 默认隐藏并缩在中央圆形附近。 */
+  opacity: 0;
+  /* 关闭时从菱形容器中心向外缩放展开。 */
+  transform: scale(0.28);
+  /* 缩放原点固定在菱形中心。 */
+  transform-origin: 50% 50%;
+  /* 关闭时按钮不接收点击。 */
+  pointer-events: none;
+  /* 为透明度、缩放和亮度设置过渡。 */
+  transition:
+    transform 420ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 180ms ease,
+    filter 160ms ease;
+  /* 透过彩色半透明区域模糊桌面内容，增强玻璃光晕质感。 */
+  backdrop-filter: blur(18px) saturate(1.28);
+  /* 禁止系统把按钮当成窗口拖动区域。 */
+  -webkit-app-region: no-drag;
+}
+
+/* 菜单展开后，四个区域从中心向菱形四周展开。 */
+.radial-menu.is-open .radial-action {
+  /* 淡入到完全不透明。 */
+  opacity: 1;
+  /* 放大到完整形状，与中央圆形共同拼成外菱形。 */
+  transform: scale(1);
+  /* 展开后恢复点击能力。 */
+  pointer-events: auto;
+  /* 使用按钮自己的延迟形成依次浮出的效果。 */
+  transition-delay: var(--action-delay);
+}
+
+/* 鼠标悬停功能按钮时稍微提亮。 */
+.radial-action:hover {
+  /* 只提高当前扇形区域的亮度和色彩饱和度。 */
+  filter: brightness(1.16) saturate(1.2);
+}
+
+/* 功能按钮中的 SVG 图标。 */
+.radial-action svg {
+  /* 图标宽度增加到 21px。 */
+  width: 21px;
+  /* 图标高度增加到 21px。 */
+  height: 21px;
+  /* 深色投影让白色图标在浅色渐变上更清晰。 */
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.52));
+}
+
+/* 功能按钮中的文字标签。 */
+.radial-action span {
+  /* 字号从 8px 增加到 10px。 */
+  font-size: 10px;
+  /* 提高字重，让短标签更容易辨认。 */
+  font-weight: 600;
+  /* 增加双层文字阴影，保证亮色渐变上的文字清晰。 */
+  text-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.72),
+    0 0 8px rgba(0, 0, 0, 0.24);
+  /* 防止较长文字换行。 */
+  line-height: 1;
+  /* 避免文字超出按钮宽度。 */
+  white-space: nowrap;
+}
+
+/* 上方扇形：由菱形顶点、右上边中点、中心、左上边中点围成。 */
+.radial-action--video {
+  /* 裁剪出外菱形上半部分中间的扇形区域。 */
+  clip-path: polygon(50% 0, 75% 25%, 50% 50%, 25% 25%);
+  /* 内容靠近外菱形上顶点。 */
+  justify-content: flex-start;
+  /* 内容水平居中。 */
+  padding: 17px 10px 0;
+  /* 第一个展开。 */
+  --action-delay: 0ms;
+}
+
+/* 右侧扇形：由中央、右上边中点、右顶点、右下边中点围成。 */
+.radial-action--qq {
+  /* 裁剪出外菱形右侧区域。 */
+  clip-path: polygon(50% 50%, 75% 25%, 100% 50%, 75% 75%);
+  /* 把内容放在右侧，避免被中央圆形遮挡。 */
+  padding: 0 12px 0 208px;
+  /* 第二个展开。 */
+  --action-delay: 45ms;
+}
+
+/* 下方扇形：由中央、右下边中点、下顶点、左下边中点围成。 */
+.radial-action--wechat {
+  /* 裁剪出外菱形下方区域。 */
+  clip-path: polygon(50% 50%, 75% 75%, 50% 100%, 25% 75%);
+  /* 把内容靠近外菱形下顶点。 */
+  justify-content: flex-end;
+  /* 给底部文字留出空间。 */
+  padding: 0 10px 17px;
+  /* 第三个展开。 */
+  --action-delay: 90ms;
+}
+
+/* 左侧扇形：由中央、左下边中点、左顶点、左上边中点围成。 */
+.radial-action--music {
+  /* 裁剪出外菱形左侧区域。 */
+  clip-path: polygon(50% 50%, 25% 75%, 0 50%, 25% 25%);
+  /* 把内容放在左侧，避免被中央圆形遮挡。 */
+  padding: 0 208px 0 12px;
+  /* 最后展开。 */
+  --action-delay: 135ms;
+}
+
+/* 硬币容器负责水平旋转，正反两面在同一个 3D 空间中叠放。 */
+.coin {
+  /* 相对定位让两个面都以容器为坐标基准。 */
+  position: relative;
+  /* 横向填满圆形按钮。 */
+  width: 100%;
+  /* 纵向填满圆形按钮。 */
+  height: 100%;
+  /* 让子元素拥有独立的 3D 坐标空间。 */
+  transform-style: preserve-3d;
+  /* 正反两个方向统一使用 600ms 平滑进出曲线。 */
+  transition: transform 600ms cubic-bezier(0.4, 0, 0.2, 1);
+  /* 提前告知浏览器该元素会频繁变换，改善动画流畅度。 */
+  will-change: transform;
+  /* 鼠标事件统一由外层 button 接收。 */
+  pointer-events: none;
+}
+
+/* 悬停时让硬币绕垂直轴旋转半圈，从正面翻到背面。 */
+.floating-circle:hover .coin {
+  /* 180° 表示标准硬币水平翻转。 */
+  /* filter: brightness(0.95); */
+  transform: rotateY(180deg);
+}
+
+/* 每个硬币面都裁成圆形，并隐藏朝向用户背面的那一面。 */
+.coin-face {
+  /* 绝对定位让正反面完全重合。 */
+  position: absolute;
+  /* 四个方向铺满硬币容器。 */
+  inset: 0;
+  /* 使用网格居中内部内容。 */
+  display: grid;
+  /* 占位内容水平、垂直居中。 */
+  place-items: center;
+  /* 将方形面裁切成圆形。 */
+  overflow: hidden;
+  /* 圆角保持 50%，与悬浮窗形状一致。 */
+  border-radius: 50%;
+  /* 隐藏旋转到背面的元素，避免正反面互相透出。 */
+  backface-visibility: hidden;
+  /* 与四个功能区域共用同一份纯环形渐变，保证接缝两侧颜色完全一致。 */
+  background: var(--orbit-gradient);
+}
+
+/* 背面预先旋转 180°，当硬币整体翻转后正好朝向用户。 */
+.coin-face--back {
+  /* 背面初始方向与正面相反。 */
+  transform: rotateY(180deg);
+}
+
+/* 鼠标按下或拖动时显示抓取中的状态。 */
+.floating-circle:active,
+.floating-circle.dragging {
+  /* 抓取中光标改为 grabbing。 */
+  cursor: grabbing;
+}
+
+/* 键盘聚焦时绘制清晰的焦点环，保证可访问性。 */
+.floating-circle:focus-visible {
+  /* 使用 2px 半透明白色轮廓。 */
+  outline: 2px solid rgba(255, 255, 255, 0.7);
+  /* 让轮廓与圆形本体之间保留 10px 间距。 */
+  outline-offset: 10px;
+}
+
+/* 用户图片铺满每一个硬币面，并由 .coin-face 裁切成圆形。 */
+.coin-face > img {
+  /* 使用块级显示，消除图片基线产生的空隙。 */
+  display: block;
+  /* 图片横向铺满圆形。 */
+  width: 100%;
+  /* 图片纵向铺满圆形。 */
+  height: 100%;
+  /* 保持图片比例并裁掉多余部分，避免变形。 */
+  object-fit: cover;
+  /* 禁止图片自身接收指针事件。 */
+  pointer-events: none;
+}
+
+/* 背面图片在自身平面内水平镜像，因此翻转到背面后能看到左右对称的图案。 */
+.coin-face--back > img {
+  /* 负一倍横向缩放等价于沿垂直中轴做水平镜像。 */
+  transform: scaleX(-1);
+}
+
+/* 尚未上传图片时的“+”号和说明文字。 */
+.empty-state {
+  /* 相对定位使其位于装饰伪元素上方。 */
+  position: relative;
+  /* 提高层级，避免被底部暗色渐变遮挡。 */
+  z-index: 2;
+  /* 使用网格同时排列图标和文字。 */
+  display: grid;
+  /* 内容水平、垂直居中。 */
+  place-items: center;
+  /* 图标和文字之间保留 5px 间距。 */
+  gap: 5px;
+  /* 使用柔和白色文字。 */
+  color: rgba(255, 255, 255, 0.7);
+  /* 上传提示使用 11px 字号。 */
+  font-size: 11px;
+  /* 轻微增加字间距，让提示更易读。 */
+  letter-spacing: 0.04em;
+}
+
+/* 空状态中的加号图标。 */
+.empty-state svg {
+  /* 图标宽度为 28px。 */
+  width: 28px;
+  /* 图标高度为 28px。 */
+  height: 28px;
+}
+
+/* 图片正在处理时降低亮度，并显示系统等待光标。 */
+.floating-circle.uploading {
+  /* 将圆形整体亮度降低到 70%。 */
+  filter: brightness(0.7);
+  /* 提示用户当前正在处理图片。 */
+  cursor: wait;
+}
+
+/* 快捷方式操作结果提示。 */
+.status-message {
+  /* 固定在窗口底部中央。 */
+  position: absolute;
+  /* 距离窗口底部保留 3px。 */
+  bottom: 3px;
+  /* 水平居中定位。 */
+  left: 50%;
+  /* 放在菜单和圆形上方。 */
+  z-index: 6;
+  /* 防止提示文字被迫换行。 */
+  max-width: 250px;
+  /* 增加内边距。 */
+  padding: 7px 12px;
+  /* 添加柔和边框。 */
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  /* 使用胶囊圆角。 */
+  border-radius: 999px;
+  /* 使用深色半透明背景。 */
+  background: rgba(12, 15, 14, 0.9);
+  /* 添加轻微阴影。 */
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34);
+  /* 使用白色文字。 */
+  color: #fff;
+  /* 使用较小字号。 */
+  font-size: 10px;
+  /* 避免提示文字换行。 */
+  white-space: nowrap;
+  /* 抵消自身宽度的一半，实现真正居中。 */
+  transform: translateX(-50%);
+  /* 背景模糊让提示更柔和。 */
+  backdrop-filter: blur(12px);
+}
+
+/* 提示出现和消失的动画。 */
+.status-fade-enter-active,
+.status-fade-leave-active {
+  /* 同时过渡透明度和位置。 */
+  transition:
+    opacity 160ms ease,
+    transform 180ms ease;
+}
+
+/* 提示进入前和离开后略微向下偏移。 */
+.status-fade-enter-from,
+.status-fade-leave-to {
+  /* 完全透明。 */
+  opacity: 0;
+  /* 向下移动 5px。 */
+  transform: translate(-50%, 5px);
+}
+
+/* 原生 file input 仍保留在 DOM 中，但视觉上完全隐藏。 */
+.visually-hidden {
+  /* 使用绝对定位把输入框移出正常布局。 */
+  position: absolute;
+  /* 宽度压缩到 1px。 */
+  width: 1px;
+  /* 高度压缩到 1px。 */
+  height: 1px;
+  /* 移除内边距，避免占用可见空间。 */
+  padding: 0;
+  /* 用负外边距避免隐藏元素影响布局。 */
+  margin: -1px;
+  /* 隐藏任何可能溢出的内容。 */
+  overflow: hidden;
+  /* 使用传统 clip 规则将可见区域裁为零。 */
+  clip: rect(0, 0, 0, 0);
+  /* 禁止文本换行，避免影响尺寸计算。 */
+  white-space: nowrap;
+  /* 移除外边框。 */
+  border: 0;
+}
+
+/* 尊重系统“减少动态效果”设置。 */
+@media (prefers-reduced-motion: reduce) {
+  /* 匹配所有元素及其伪元素。 */
+  *,
+  *::before,
+  *::after {
+    /* 将动画缩短到几乎瞬间完成，避免造成不适。 */
+    transition-duration: 0.01ms !important;
+  }
+}

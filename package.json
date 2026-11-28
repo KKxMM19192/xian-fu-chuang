@@ -1,0 +1,68 @@
+{
+  
+  "name": "orbit-float",
+  
+  "version": "0.1.0",
+  
+  "description": "A circular desktop floating window built with Electron and Vue.",
+  
+  "main": "./out/main/index.js",
+  
+  "type": "module",
+  
+  "private": true,
+  
+  "scripts": {
+  
+    
+  "dev": "electron-vite dev",
+  
+    
+  "build": "electron-vite build",
+  
+    
+  "preview": "electron-vite preview",
+  
+    
+  "pack": "npm run build && electron-builder --dir",
+  
+    
+  "dist": "npm run build && npm run dist:installer && npm run dist:portable",
+  
+    
+  "dist:installer": "electron-builder --win nsis --x64",
+  
+    
+  "dist:portable": "electron-builder --win portable --x64 --config.win.artifactName=\"${productName}-Portable-${version}-${arch}.${ext}\""
+  
+  },
+  
+  "dependencies": {
+  
+    
+  "koffi": "^3.3.8",
+  
+    
+  "vue": "^3.5.24"
+  
+  },
+  
+  "devDependencies": {
+  
+    
+  "@vitejs/plugin-vue": "^6.0.2",
+  
+    
+  "electron": "^39.2.4",
+  
+    
+  "electron-builder": "^26.18.0",
+  
+    
+  "electron-vite": "^4.0.1",
+  
+    
+  "vite": "^7.2.4"
+  
+  }
+}
