@@ -27,7 +27,7 @@ contextBridge.exposeInMainWorld('floatingWindow', {
     return () => ipcRenderer.removeListener('window:request-image', listener)
   },
 
-  // 启动指定按钮绑定的本机快捷方式。
+  // 启动指定按钮：QQ/微信走 URL Scheme，视频/音乐走本机快捷方式。
   launchShortcut: (slot) => ipcRenderer.invoke('shortcut:launch', slot),
 
   // 更新指定按钮的快捷方式绑定。
@@ -36,7 +36,7 @@ contextBridge.exposeInMainWorld('floatingWindow', {
   // 清除指定按钮的快捷方式绑定。
   unbindShortcut: (slot) => ipcRenderer.invoke('shortcut:unbind', slot),
 
-  // 获取四个按钮当前的绑定状态。
+  // 获取视频和音乐当前的快捷方式绑定状态。
   getShortcutBindings: () => ipcRenderer.invoke('shortcut:get-bindings'),
 
   // 右键单个扇形时打开快捷方式管理菜单。
