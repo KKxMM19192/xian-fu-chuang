@@ -1,5 +1,5 @@
 appId: com.orbitfloat.desktop
-productName: 闲浮窗v1.0
+productName: 闲浮窗v1.0.1
 directories:
   output: dist
 files:
