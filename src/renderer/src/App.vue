@@ -66,14 +66,14 @@
         <span>视频</span>
       </button>
 
-      <!-- 右侧扇形：QQ，目前只完成样式。 -->
+      <!-- 右侧扇形：QQ，通过 URL Scheme 直接唤醒。 -->
       <button
         class="radial-action radial-action--qq"
         type="button"
-        :aria-label="shortcutBindings.qq ? '打开QQ' : '为QQ选择快捷方式'"
+        aria-label="打开QQ"
         :tabindex="menuOpen ? 0 : -1"
         @click="launchShortcut('qq')"
-        @contextmenu.prevent.stop="showShortcutMenu('qq')"
+        @contextmenu.prevent.stop
       >
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path
@@ -87,14 +87,14 @@
         <span>QQ</span>
       </button>
 
-      <!-- 下方扇形：微信，目前只完成样式。 -->
+      <!-- 下方扇形：微信，通过 URL Scheme 直接唤醒。 -->
       <button
         class="radial-action radial-action--wechat"
         type="button"
-        :aria-label="shortcutBindings.wechat ? '打开微信' : '为微信选择快捷方式'"
+        aria-label="打开微信"
         :tabindex="menuOpen ? 0 : -1"
         @click="launchShortcut('wechat')"
-        @contextmenu.prevent.stop="showShortcutMenu('wechat')"
+        @contextmenu.prevent.stop
       >
         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path
@@ -159,13 +159,11 @@
   const isDragging = ref(false)     // 拖动状态
   const isUploading = ref(false)    // 图片处理状态
   const menuOpen = ref(false)       // 是否显示圆周围的径向功能菜单
-  const shortcutBindings = ref({    // 四个按钮是否已绑定快捷方式
+  const shortcutBindings = ref({    // 视频和音乐是否已绑定快捷方式
     video: false,
-    qq: false,
-    wechat: false,
     music: false
   })
-  const statusMessage = ref('')     // 快捷方式操作结果提示
+  const statusMessage = ref('')     // 外部程序启动结果提示
 
   let pointerState = null           // 鼠标是否已经进入拖动状态
   let suppressClick = false         // 拖动结束后产生的click是否需要被忽略
@@ -175,6 +173,7 @@
   let removeShortcutsListener = null // 保存快捷方式状态监听清理函数
   let removeDragFinishedListener = null // 保存拖动结束监听清理函数
   let statusTimer = 0               // 保存提示自动消失的定时器
+  let shortcutLaunching = false     // 启动外部程序期间强制保持鼠标穿透
 
   // 径向菜单按钮对应的显示名称。
   const shortcutLabels = {
@@ -204,20 +203,29 @@
     }, 1800)
   }
 
-  // 从主进程同步四个按钮的绑定状态。
+  // 从主进程同步视频和音乐的快捷方式绑定状态。
   async function refreshShortcutBindings() {
     shortcutBindings.value = await window.floatingWindow.getShortcutBindings()
   }
 
-  // 启动按钮绑定的快捷方式；首次点击时主进程会先要求选择文件。
+  // QQ/微信走 URL Scheme；视频/音乐走快捷方式。
   async function launchShortcut(slot) {
     menuOpen.value = false
-    const result = await window.floatingWindow.launchShortcut(slot)
+    shortcutLaunching = true
+    window.floatingWindow.setMousePassthrough(true)
+    let result
+    try {
+      result = await window.floatingWindow.launchShortcut(slot)
+    } finally {
+      // 主进程完成窗口切换后恢复透明区域的鼠标穿透，避免挡住被唤起的程序。
+      window.floatingWindow.setMousePassthrough(true)
+      shortcutLaunching = false
+    }
     await refreshShortcutBindings()
 
     if (result.cancelled) return
     if (!result.ok) {
-      showStatus(result.error || '无法启动快捷方式')
+      showStatus(result.error || '无法启动应用')
       return
     }
 
@@ -425,11 +433,20 @@
 
   // 根据鼠标与窗口中心的距离，决定透明区域是否允许鼠标穿透
   function updateMousePassthrough(event) {
+    if (shortcutLaunching) {
+      window.floatingWindow.setMousePassthrough(true)
+      return
+    }
     if (mouseFrame || pointerState) return
 
     // 合并同一帧内的多次 mousemove，避免过于频繁地发送 IPC。
     mouseFrame = window.requestAnimationFrame(() => {
       mouseFrame = 0
+
+      if (shortcutLaunching) {
+        window.floatingWindow.setMousePassthrough(true)
+        return
+      }
 
       // 计算鼠标当前位置到窗口中心点的距离
       const distance = Math.hypot(

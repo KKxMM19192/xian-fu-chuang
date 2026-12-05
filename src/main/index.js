@@ -29,6 +29,14 @@ const SetWindowPos = user32.func(
   'bool __stdcall SetWindowPos(intptr_t hwnd, intptr_t insertAfter, int x, int y, int cx, int cy, uint32_t flags)'
 )
 const GetAsyncKeyState = user32.func('short __stdcall GetAsyncKeyState(int virtualKey)')
+const ShowWindowAsync = user32.func('bool __stdcall ShowWindowAsync(intptr_t hwnd, int command)')
+const SetForegroundWindow = user32.func('bool __stdcall SetForegroundWindow(intptr_t hwnd)')
+const GetForegroundWindowHandle = user32.func('intptr_t __stdcall GetForegroundWindow()')
+const IsWindowVisible = user32.func('bool __stdcall IsWindowVisible(intptr_t hwnd)')
+const URL_SCHEME_ACTIVATIONS = {
+  qq: 'tencent://externalCommand?subcmd=openExternalWindow&scene=;peerUid-;chatType=;windowName=MainWindow;notNeedFuin=1',
+  wechat: 'weixin://jump/mainframe/'
+}
 
 let mainWindow = null
 let dragTimer = null
@@ -41,6 +49,15 @@ const SHORTCUT_LABELS = {
   qq: 'QQ',
   wechat: '微信',
   music: '音乐'
+}
+
+// 常见客户端会创建多个顶层窗口；优先选择产品主窗口，避免恢复聊天/评论等次级页面。
+const SHORTCUT_WINDOW_HINTS = {
+  video: {},
+  music: {
+    preferredTitles: ['QQ音乐', 'QQMusic'],
+    blockedTitles: ['评论', '评论详情', 'Comment']
+  }
 }
 
 // 获取保存快捷方式绑定关系的本地文件路径。
@@ -70,7 +87,7 @@ function normalizeShortcutSlot(slot) {
   return Object.hasOwn(SHORTCUT_LABELS, slot) ? slot : null
 }
 
-// 通知界面刷新四个按钮的绑定状态。
+// 通知界面刷新视频和音乐的快捷方式绑定状态。
 function notifyShortcutBindingsChanged() {
   mainWindow?.webContents.send('shortcuts:changed')
 }
@@ -94,12 +111,31 @@ function stopWindowDrag(notifyRenderer = true) {
   }
 }
 
-// 在启动快捷方式之前，尝试激活该程序已经存在的窗口。
-async function focusExistingShortcut(shortcutPath) {
+// 通过窗口句柄显示并激活外部应用，不移动鼠标指针。
+function activateWindowHandle(windowHandle) {
+  mainWindow?.focus()
+  ShowWindowAsync(windowHandle, 5)
+  SetWindowPos(windowHandle, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+  SetWindowPos(windowHandle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+  SetWindowPos(windowHandle, -2, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0040)
+  const foregroundSet = SetForegroundWindow(windowHandle)
+  return (
+    foregroundSet ||
+    GetForegroundWindowHandle() === windowHandle ||
+    Boolean(IsWindowVisible(windowHandle))
+  )
+}
+
+// 在启动快捷方式之前，尝试激活该程序已经存在的主窗口。
+async function focusExistingShortcut(shortcutPath, slot) {
   const encodedPath = Buffer.from(shortcutPath, 'utf8').toString('base64')
+  const hints = SHORTCUT_WINDOW_HINTS[slot] || {}
+  const encodedHints = Buffer.from(JSON.stringify(hints), 'utf8').toString('base64')
   const script = `
     $ErrorActionPreference = 'Stop'
     $shortcutPath = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedPath}'))
+    $windowHints = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encodedHints}')) |
+      ConvertFrom-Json
     $wsh = New-Object -ComObject WScript.Shell
 
     if ([IO.Path]::GetExtension($shortcutPath) -ieq '.lnk') {
@@ -157,22 +193,19 @@ public class AppWindowActivation
     public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 
     [DllImport("user32.dll")]
-    public static extern bool ShowWindowAsync(IntPtr hWnd, int command);
+    public static extern bool IsWindowVisible(IntPtr hWnd);
 
     [DllImport("user32.dll")]
-    public static extern bool SetForegroundWindow(IntPtr hWnd);
+    public static extern bool IsWindowEnabled(IntPtr hWnd);
 
     [DllImport("user32.dll")]
-    public static extern bool BringWindowToTop(IntPtr hWnd);
+    public static extern bool IsIconic(IntPtr hWnd);
 
     [DllImport("user32.dll")]
-    public static extern IntPtr GetForegroundWindow();
+    public static extern IntPtr GetWindow(IntPtr hWnd, uint command);
 
-    [DllImport("user32.dll")]
-    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
-
-    [DllImport("kernel32.dll")]
-    public static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")]
+    public static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int index);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT
@@ -192,9 +225,52 @@ public class AppWindowActivation
         public int Width;
         public int Height;
         public long Area;
+        public bool Visible;
+        public bool Enabled;
+        public bool Minimized;
+        public bool Owned;
+        public bool ToolWindow;
+        public bool IsMainHandle;
+        public int Score;
     }
 
-    public static List<WindowInfo> FindWindows(HashSet<uint> processIds)
+    private static int GetTitleScore(
+        string title,
+        string[] preferredTitles,
+        string[] blockedTitles)
+    {
+        int score = 0;
+        if (!String.IsNullOrWhiteSpace(title))
+        {
+            foreach (string preferredTitle in preferredTitles)
+            {
+                if (String.Equals(title, preferredTitle, StringComparison.OrdinalIgnoreCase))
+                {
+                    score += 1000;
+                    break;
+                }
+                if (title.IndexOf(preferredTitle, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    score += 450;
+                }
+            }
+
+            foreach (string blockedTitle in blockedTitles)
+            {
+                if (title.IndexOf(blockedTitle, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    score -= 1400;
+                }
+            }
+        }
+        return score;
+    }
+
+    public static List<WindowInfo> FindWindows(
+        HashSet<uint> processIds,
+        HashSet<long> mainHandles,
+        string[] preferredTitles,
+        string[] blockedTitles)
     {
         List<WindowInfo> windows = new List<WindowInfo>();
         EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
@@ -211,6 +287,23 @@ public class AppWindowActivation
             GetWindowRect(hWnd, out rect);
             int width = Math.Max(0, rect.Right - rect.Left);
             int height = Math.Max(0, rect.Bottom - rect.Top);
+            bool visible = IsWindowVisible(hWnd);
+            bool enabled = IsWindowEnabled(hWnd);
+            bool minimized = IsIconic(hWnd);
+            bool owned = GetWindow(hWnd, 4) != IntPtr.Zero;
+            long extendedStyle = GetWindowLongPtr(hWnd, -20).ToInt64();
+            bool toolWindow = (extendedStyle & 0x00000080L) != 0;
+            bool isMainHandle = mainHandles.Contains(hWnd.ToInt64());
+            int score = GetTitleScore(title.ToString(), preferredTitles, blockedTitles);
+
+            if (isMainHandle) score += 1300;
+            if (visible) score += 220;
+            if (minimized) score += 120;
+            if (!enabled) score -= 1800;
+            if (owned) score -= 500;
+            if (toolWindow) score -= 1200;
+            if (!visible && !minimized && !isMainHandle) score -= 300;
+            score += (int)Math.Min(120, (long)width * (long)height / 20000);
 
             windows.Add(new WindowInfo
             {
@@ -220,38 +313,20 @@ public class AppWindowActivation
                 ClassName = className.ToString(),
                 Width = width,
                 Height = height,
-                Area = (long)width * (long)height
+                Area = (long)width * (long)height,
+                Visible = visible,
+                Enabled = enabled,
+                Minimized = minimized,
+                Owned = owned,
+                ToolWindow = toolWindow,
+                IsMainHandle = isMainHandle,
+                Score = score
             });
             return true;
         }, IntPtr.Zero);
         return windows;
     }
 
-    public static bool Activate(IntPtr hWnd)
-    {
-        ShowWindowAsync(hWnd, 9);
-        BringWindowToTop(hWnd);
-
-        IntPtr foregroundWindow = GetForegroundWindow();
-        uint ignoredProcessId;
-        uint foregroundThread = GetWindowThreadProcessId(foregroundWindow, out ignoredProcessId);
-        uint currentThread = GetCurrentThreadId();
-        bool attached = false;
-
-        if (foregroundThread != 0 && foregroundThread != currentThread)
-        {
-            attached = AttachThreadInput(currentThread, foregroundThread, true);
-        }
-
-        bool activated = SetForegroundWindow(hWnd);
-
-        if (attached)
-        {
-            AttachThreadInput(currentThread, foregroundThread, false);
-        }
-
-        return activated;
-    }
 }
 "@
 
@@ -265,20 +340,35 @@ public class AppWindowActivation
         Where-Object { $_.MainWindowHandle -ne 0 } |
         ForEach-Object { [int64]$_.MainWindowHandle }
     )
-    $windows = [AppWindowActivation]::FindWindows($processIds)
+    $mainHandleSet = [Collections.Generic.HashSet[int64]]::new()
+    foreach ($handle in $mainHandles) {
+      [void]$mainHandleSet.Add([int64]$handle)
+    }
+    $preferredTitles = @($windowHints.preferredTitles | Where-Object { $_ })
+    $blockedTitles = @($windowHints.blockedTitles | Where-Object { $_ })
+    $windows = [AppWindowActivation]::FindWindows(
+      $processIds,
+      $mainHandleSet,
+      [string[]]$preferredTitles,
+      [string[]]$blockedTitles
+    )
 
-    $window = $windows |
-      Where-Object { $mainHandles -contains [int64]$_.Handle } |
-      Sort-Object Area -Descending |
-      Select-Object -First 1
-
-    if (-not $window) {
-      $window = $windows |
+    $candidateWindows = @(
+      $windows |
         Where-Object {
-          $_.Title -and $_.Width -ge 300 -and $_.Height -ge 200 -and
-          $_.ClassName -notmatch 'IME|MSCTF|NotifyIcon|PowerMessage'
-        } |
+          $_.Enabled -and -not $_.ToolWindow -and
+          ($_.Visible -or $_.Minimized -or $_.IsMainHandle -or $_.Title) -and
+          $_.Width -ge 160 -and $_.Height -ge 100
+        }
+    )
+
+    if ($windowHints.preferLargest) {
+      $window = $candidateWindows |
         Sort-Object Area -Descending |
+        Select-Object -First 1
+    } else {
+      $window = $candidateWindows |
+        Sort-Object Score, Area -Descending |
         Select-Object -First 1
     }
 
@@ -287,11 +377,7 @@ public class AppWindowActivation
       exit 0
     }
 
-    if ([AppWindowActivation]::Activate($window.Handle)) {
-      Write-Output 'ACTIVATED'
-    } else {
-      Write-Output 'ACTIVATION_FAILED'
-    }
+    Write-Output ('FOUND|' + $window.Handle.ToInt64())
   `
 
   try {
@@ -306,12 +392,28 @@ public class AppWindowActivation
     )
 
     const status = stdout.trim()
-    return {
-      activated: status === 'ACTIVATED',
-      windowFound: status === 'ACTIVATION_FAILED'
+    if (!['NOT_APPLICABLE', 'NOT_RUNNING'].includes(status) && !status.startsWith('FOUND|')) {
+      console.warn(`Unexpected shortcut focus status for ${slot}:`, status)
     }
-  } catch {
-    return { activated: false, windowFound: false }
+
+    if (status.startsWith('FOUND|')) {
+      const windowHandle = BigInt(status.slice('FOUND|'.length))
+      const activated = activateWindowHandle(windowHandle)
+      return {
+        activated,
+        windowFound: true,
+        error: activated ? null : new Error('Unable to bring the existing window to the foreground')
+      }
+    }
+
+    return {
+      activated: false,
+      windowFound: false,
+      error: null
+    }
+  } catch (error) {
+    console.error(`Shortcut focus failed for ${slot}:`, error)
+    return { activated: false, windowFound: false, error }
   }
 }
 
@@ -456,16 +558,26 @@ ipcMain.handle('window:drag-start', () => {
   }
 })
 
-// 返回四个槽位是否已经绑定快捷方式，不向渲染进程暴露真实本地路径。
+// 返回各槽位是否可启动，不向渲染进程暴露真实本地路径。
 async function getShortcutBindingState() {
   const bindings = await readShortcutBindings()
   return Object.fromEntries(
-    Object.keys(SHORTCUT_LABELS).map((slot) => [slot, Boolean(bindings[slot])])
+    Object.keys(SHORTCUT_LABELS).map((slot) => [
+      slot,
+      Boolean(URL_SCHEME_ACTIVATIONS[slot]) || Boolean(bindings[slot])
+    ])
   )
 }
 
 // 让用户为指定槽位选择一个本机快捷方式或可执行程序。
 async function chooseShortcut(slot) {
+  if (URL_SCHEME_ACTIVATIONS[slot]) {
+    return {
+      ok: false,
+      error: `${SHORTCUT_LABELS[slot]}使用 URL Scheme 唤起，无需绑定快捷方式`
+    }
+  }
+
   if (!mainWindow) return { ok: false, error: '悬浮窗尚未准备好' }
 
   const result = await dialog.showOpenDialog(mainWindow, {
@@ -498,8 +610,22 @@ async function chooseShortcut(slot) {
   return { ok: true, path: selectedPath }
 }
 
-// 启动已绑定的快捷方式；首次点击时会先让用户完成绑定。
+// QQ/微信直接使用 URL Scheme；视频/音乐启动已绑定快捷方式。
 async function launchShortcut(slot) {
+  const activationUrl = URL_SCHEME_ACTIVATIONS[slot]
+  if (activationUrl) {
+    try {
+      await shell.openExternal(activationUrl)
+      return { ok: true, focused: true }
+    } catch (error) {
+      console.error(`${SHORTCUT_LABELS[slot]} URL Scheme failed:`, error)
+      return {
+        ok: false,
+        error: `${SHORTCUT_LABELS[slot]} URL Scheme 唤起失败`
+      }
+    }
+  }
+
   let bindings = await readShortcutBindings()
   let shortcutPath = bindings[slot]
 
@@ -519,23 +645,34 @@ async function launchShortcut(slot) {
     return { ok: false, error: '快捷方式已失效，请重新选择' }
   }
 
-  // 程序已经运行时优先激活现有窗口，避免 QQ/微信再次进入登录流程。
-  const existingWindow = await focusExistingShortcut(shortcutPath)
+  // 视频/音乐运行时优先激活现有主窗口。
+  const existingWindow = await focusExistingShortcut(shortcutPath, slot)
   if (existingWindow.activated) {
     return { ok: true, focused: true }
   }
   if (existingWindow.windowFound) {
-    return { ok: false, error: '检测到程序正在运行，但无法激活其窗口' }
+    if (SHORTCUT_WINDOW_HINTS[slot]?.avoidRelaunch) {
+      return { ok: false, error: `${SHORTCUT_LABELS[slot]}已在运行，但无法切换到主窗口` }
+    }
+    // 系统前台权限或客户端自身限制可能阻止直接激活；重新打开快捷方式让程序完成单实例唤醒。
+    console.warn('Existing shortcut window could not be activated, falling back to shell.')
+  }
+  if (existingWindow.error && SHORTCUT_WINDOW_HINTS[slot]?.avoidRelaunch) {
+    return { ok: false, error: `无法识别${SHORTCUT_LABELS[slot]}的主窗口` }
   }
 
   const error = await shell.openPath(shortcutPath)
   return error ? { ok: false, error } : { ok: true, focused: false }
 }
 
-// 通过主进程启动按钮对应的快捷方式。
+// 通过主进程启动按钮对应的应用。
 ipcMain.handle('shortcut:launch', async (_event, slot) => {
   const normalizedSlot = normalizeShortcutSlot(slot)
   if (!normalizedSlot) return { ok: false, error: '未知功能' }
+
+  // 主进程开始处理启动请求后立刻开启鼠标穿透，避免透明浮窗在等待 PowerShell 时挡住 QQ。
+  mainWindow?.focus()
+  mainWindow?.setIgnoreMouseEvents(true, { forward: true })
   return launchShortcut(normalizedSlot)
 })
 
@@ -550,6 +687,9 @@ ipcMain.handle('shortcut:rebind', async (_event, slot) => {
 ipcMain.handle('shortcut:unbind', async (_event, slot) => {
   const normalizedSlot = normalizeShortcutSlot(slot)
   if (!normalizedSlot) return { ok: false, error: '未知功能' }
+  if (URL_SCHEME_ACTIVATIONS[normalizedSlot]) {
+    return { ok: false, error: `${SHORTCUT_LABELS[normalizedSlot]}不使用快捷方式` }
+  }
 
   const bindings = await readShortcutBindings()
   delete bindings[normalizedSlot]
@@ -558,13 +698,19 @@ ipcMain.handle('shortcut:unbind', async (_event, slot) => {
   return { ok: true }
 })
 
-// 返回四个按钮当前的绑定状态。
+// 返回各按钮当前的可启动或快捷方式绑定状态。
 ipcMain.handle('shortcut:get-bindings', () => getShortcutBindingState())
 
 // 右键单个扇形按钮时显示快捷方式管理菜单。
 ipcMain.on('shortcut:show-menu', async (_event, slot) => {
   const normalizedSlot = normalizeShortcutSlot(slot)
-  if (!normalizedSlot || !mainWindow) return
+  if (
+    !normalizedSlot ||
+    !mainWindow ||
+    URL_SCHEME_ACTIVATIONS[normalizedSlot]
+  ) {
+    return
+  }
 
   const bindings = await readShortcutBindings()
   const hasBinding = Boolean(bindings[normalizedSlot])
