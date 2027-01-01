@@ -5,6 +5,9 @@ directories:
 files:
   - out/**/*
   - package.json
+extraResources:
+  - from: build/icon.ico
+    to: icon.ico
 asar: true
 asarUnpack:
   - node_modules/koffi/**/*

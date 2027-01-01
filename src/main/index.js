@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, screen, shell, Tray } from 'electron'
 import koffi from 'koffi'
 import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
@@ -41,7 +41,7 @@ const URL_SCHEME_ACTIVATIONS = {
 let mainWindow = null
 let dragTimer = null
 let dragState = null
-let alwaysOnTop = true
+let tray = null
 
 // 四个固定功能槽位，不允许渲染进程传入任意可执行路径。
 const SHORTCUT_LABELS = {
@@ -438,7 +438,7 @@ function createWindow() {
     minimizable: false,           // 禁用最小化
     fullscreenable: false,        // 禁止全屏模式
     skipTaskbar: true,            // 不显示任务栏图标
-    alwaysOnTop,                  // 默认保持在其他普通窗口上方
+    alwaysOnTop: true,            // 默认保持在其他普通窗口上方
     hasShadow: false,             // 关闭系统矩形阴影
     show: false,                  // 先隐藏窗口，等页面完成首帧后再显示
 
@@ -452,13 +452,14 @@ function createWindow() {
   })
 
   // 悬浮层级保持在普通应用上方
-  mainWindow.setAlwaysOnTop(alwaysOnTop, 'floating')
+  mainWindow.setAlwaysOnTop(true, 'floating')
   // 允许窗口在其他应用上方可见
   mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
 
   // 页面准备好再显示
   mainWindow.once('ready-to-show', () => {
     mainWindow.show()
+    if (!tray) createTray()
   })
 
   // 开发环境加载 Vite 地址，构建后加载本地 HTML
@@ -737,7 +738,50 @@ ipcMain.on('shortcut:show-menu', async (_event, slot) => {
   menu.popup({ window: mainWindow })
 })
 
-// 右键悬浮窗时显示原生菜单，更换图片、置顶切换和退出只放在这里。
+function toggleWindowVisibility() {
+  if (!mainWindow) return
+  if (mainWindow.isVisible()) {
+    mainWindow.hide()
+  } else {
+    mainWindow.showInactive()
+  }
+}
+
+function toggleAlwaysOnTop() {
+  if (!mainWindow) return
+  mainWindow.setAlwaysOnTop(!mainWindow.isAlwaysOnTop(), 'floating')
+}
+
+function createTray() {
+  // Windows 原生图标加载使用磁盘上的 ICO 文件，打包时放在 app.asar 外。
+  const iconPath = app.isPackaged
+    ? path.join(process.resourcesPath, 'icon.ico')
+    : path.resolve(__dirname, '../../build/icon.ico')
+  tray = new Tray(iconPath)
+  tray.setToolTip('闲浮窗')
+  tray.on('click', toggleWindowVisibility)
+  // 每次打开时读取实际窗口状态，包括从中心圆菜单做出的更改。
+  tray.on('right-click', () => {
+    if (!mainWindow) return
+    const menu = Menu.buildFromTemplate([
+      {
+        label: mainWindow.isVisible() ? '隐藏悬浮窗' : '显示悬浮窗',
+        click: toggleWindowVisibility
+      },
+      {
+        label: '窗口置顶',
+        type: 'checkbox',
+        checked: mainWindow.isAlwaysOnTop(),
+        click: toggleAlwaysOnTop
+      },
+      { type: 'separator' },
+      { label: '退出', click: () => app.quit() }
+    ])
+    tray.popUpContextMenu(menu)
+  })
+}
+
+// 中心圆右键菜单。
 ipcMain.on('window:show-context-menu', () => {
   if (!mainWindow) return
 
@@ -748,20 +792,20 @@ ipcMain.on('window:show-context-menu', () => {
     },
     { type: 'separator' },
     {
-      label: alwaysOnTop ? '取消置顶' : '保持置顶',
-      click: () => {
-        alwaysOnTop = !alwaysOnTop
-        mainWindow?.setAlwaysOnTop(alwaysOnTop, 'floating')
-      }
+      label: mainWindow.isAlwaysOnTop() ? '取消置顶' : '保持置顶',
+      click: toggleAlwaysOnTop
     },
+    { label: '最小化到托盘', click: () => mainWindow?.hide() },
     { type: 'separator' },
-    {
-      label: '退出',
-      click: () => app.quit()
-    }
+    { label: '退出', click: () => app.quit() }
   ])
 
   menu.popup({ window: mainWindow })
+})
+
+app.on('will-quit', () => {
+  tray?.destroy()
+  tray = null
 })
 
 app.whenReady().then(() => {
