@@ -1,5 +1,5 @@
 appId: com.orbitfloat.desktop
-productName: 闲浮窗v1.0.1
+productName: 闲浮窗v1.0.2
 directories:
   output: dist
 files:
@@ -20,7 +20,7 @@ win:
     - target: portable
       arch:
         - x64
-  artifactName: ${productName}-Setup-${version}-${arch}.${ext}
+  artifactName: ${productName}-Setup-${arch}.${ext}
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
